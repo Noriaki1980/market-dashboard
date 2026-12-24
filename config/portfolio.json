@@ -28,7 +28,7 @@
       "holdings": [
         { "symbol": "1770.T", "name": "藤田エンジニアリング", "shares": 100, "base_date": "2026-10-01" },
         { "symbol": "1814.T", "name": "大末建設", "shares": 100, "base_date": "2026-12-24" },
-        { "symbol": "1892.T", "name": "徳倉建設", "shares": 100, "base_date": "2026-12-24" }
+        { "symbol": "1892.N", "name": "徳倉建設", "shares": 100, "base_date": "2026-12-24" }
       ]
     }
   ]
