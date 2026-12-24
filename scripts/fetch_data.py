@@ -116,7 +116,7 @@ def all_holdings(config):
 
 
 def guess_currency(symbol: str) -> str:
-    if symbol.endswith(".T"):
+    if symbol.endswith((".T", ".N", ".F", ".S")):   # 東証・名証・福証・札証
         return "JPY"
     if symbol.endswith(".L"):
         return "GBP"
@@ -176,9 +176,9 @@ def fetch_one(symbol: str, start: date):
                             "filled": last_d in added,                            # 5分足で補った値か
                             "live": (now - asof) <= timedelta(minutes=40),        # 取引中（暫定値）か
                         }
-                        # 東証の銘柄は、引け後なら日足の値は 15:30 の終値。最後の5分足が早い時刻
+                        # 東証・名証の銘柄は、引け後なら日足の値は 15:30 の終値。最後の5分足が早い時刻
                         # （出来高の少ない銘柄など）でも時点は 15:30 とする
-                        if (symbol.endswith(".T") or symbol == "^N225") and not intraday["live"]:
+                        if (symbol.endswith((".T", ".N")) or symbol == "^N225") and not intraday["live"]:
                             close_jst = datetime.fromisoformat(last_d + "T15:30:00+09:00")
                             if asof.astimezone(JST) < close_jst <= now.astimezone(JST) - timedelta(minutes=15):
                                 intraday["asof"] = close_jst.isoformat(timespec="minutes")
