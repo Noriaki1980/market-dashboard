@@ -54,6 +54,8 @@ section{margin-bottom:18px}
 .tab.add{color:var(--muted)}
 .tabpanel{border-top-left-radius:0}
 .basebar{padding-bottom:10px;border-bottom:1px solid var(--line)}
+.startbar{margin-bottom:8px}
+.startbar .hint{margin:0}
 .basebar .seg{overflow-x:auto;max-width:100%;scrollbar-width:none}
 .basebar .seg::-webkit-scrollbar{display:none}
 .basebar .seg button{flex:0 0 auto}
@@ -193,6 +195,12 @@ footer{font-size:12px;color:var(--muted);line-height:1.7;border-top:1px solid va
   <h2>Portfolio<span class="jp">基準日からのパフォーマンス</span></h2>
   <div class="tabs" id="pf-tabs" role="tablist" aria-label="ポートフォリオ"></div>
   <div class="panel tabpanel">
+    <div class="toolbar startbar">
+      <label class="chk" for="pf-start">運用開始日</label>
+      <input type="date" id="pf-start" aria-label="このポートフォリオの運用開始日">
+      <button class="btn small" id="pf-start-clear" type="button">なし</button>
+      <span class="hint" id="pf-start-hint">未設定：最初の基準日から表示</span>
+    </div>
     <div class="toolbar basebar">
       <label class="chk" for="pf-base">基準日</label>
       <div class="seg" id="pf-base" role="group" aria-label="基準日">
@@ -234,6 +242,7 @@ footer{font-size:12px;color:var(--muted);line-height:1.7;border-top:1px solid va
       <input type="number" id="add-shares" placeholder="保有株数" aria-label="保有株数" min="0" step="any" style="width:110px">
       <input type="date" id="add-date" aria-label="基準日">
       <button class="btn primary" type="submit">＋ 追加</button>
+      <label class="chk"><input type="checkbox" id="add-inherit" checked> 他のポートフォリオにある銘柄は基準日を引き継ぐ</label>
     </form>
     <p class="hint">4桁/英数4文字の日本株コードは自動で <span class="mono">.T</span> を付けます。追加・削除・基準日の変更はこのブラウザに保存されます。新しい銘柄の価格は <span class="mono">config/portfolio.json</span> に反映して push すると次回の取得から表示されます。</p>
     <div class="toolbar" style="margin-top:6px">
@@ -352,7 +361,9 @@ function normalizeConfig(c) {
     const used = new Set();
     return { portfolios: c.portfolios.map((p, i) => {
       let id = String(p.id || "pf" + (i + 1)); while (used.has(id)) id += "_"; used.add(id);
-      return { id, name: p.name || `ポートフォリオ${i + 1}`, default_base_date: p.default_base_date || todayISO(), holdings: Array.isArray(p.holdings) ? p.holdings : [] };
+      const o = { id, name: p.name || `ポートフォリオ${i + 1}`, default_base_date: p.default_base_date || todayISO(), holdings: Array.isArray(p.holdings) ? p.holdings : [] };
+      if (p.start_date) o.start_date = p.start_date;
+      return o;
     }) };
   }
   return { portfolios: [{ id: "main", name: "メイン", default_base_date: (c && c.default_base_date) || todayISO(), holdings: (c && Array.isArray(c.holdings)) ? c.holdings : [] }] };
@@ -576,8 +587,11 @@ function overrideBase() {
 }
 const baseFor = h => overrideBase() || h.base_date || PF.default_base_date;
 
+// 運用開始日（ポートフォリオごと）。表示用の基準日を選んでいるときは使わない
+const pfStart = () => overrideBase() ? null : (PF.start_date || null);
+
 function computePortfolio() {
-  const rows = []; const byShares = useShares();
+  const rows = []; const byShares = useShares(); const pstart = pfStart();
   PF.holdings.forEach((h, i) => {
     const s = convSeries(h.symbol);
     const base = baseFor(h);
@@ -605,20 +619,28 @@ function computePortfolio() {
       row.cost = fx != null && fxB != null && row.bpLocal != null ? row.shares * row.bpLocal * fxB : null;
       row.pl = row.cost != null && row.mv != null ? row.mv - row.cost : null;
       row.plFx = row.pl != null && raw.currency !== "JPY" ? row.shares * row.lastLocal * (fx - fxB) : null; // うち為替要因
+      // 成績の起点：運用開始日より前に取得した銘柄は、開始日の終値で組み入れたものとする（損益は取得時点＝基準日から）
+      let pi = bi;
+      if (pstart && row.effBase < pstart) { pi = idxOnOrBefore(s.dates, pstart); if (pi < 0) pi = 0; }
+      row.pi = pi; row.perfBase = s.dates[pi]; row.pp = s.close[pi];
+      const fxP = raw.currency === "JPY" ? 1 : (DATA.series[fxSym(raw.currency)] ? valueAt(DATA.series[fxSym(raw.currency)], row.perfBase) : null);
+      const ppLocal = valueAt(raw, row.perfBase);
+      row.startVal = fx != null && fxP != null && ppLocal != null ? row.shares * ppLocal * fxP : null;
+      row.plStart = row.startVal != null && row.mv != null ? row.mv - row.startVal : null;
     }
     rows.push(row);
   });
   const okRows = rows.filter(r => r.ok);
   const inPF = byShares ? okRows.filter(r => r.shares > 0) : okRows;
   if (!inPF.length) return { rows, dates: [], index: [], okRows, byShares };
-  const start = inPF.reduce((m, r) => r.effBase < m ? r.effBase : m, inPF[0].effBase);
+  const start = inPF.reduce((m, r) => r.perfBase < m ? r.perfBase : m, inPF[0].perfBase);
   const cal = new Set();
-  okRows.forEach(r => { for (let k = r.bi; k < r.s.dates.length; k++) cal.add(r.s.dates[k]); });
+  okRows.forEach(r => { for (let k = r.pi; k < r.s.dates.length; k++) cal.add(r.s.dates[k]); });
   const dates = [...cal].filter(d => d >= start).sort();
   okRows.forEach(r => {
-    // norm: 基準日=1 の相対値（前方補完）、agg: 合算用の値
-    r.norm = dates.map(d => d < r.effBase ? null : valueAt(r.s, d) / r.bp);
-    r.agg = byShares ? r.norm.map(x => x == null || !r.shares ? null : x * r.bp * r.shares * r.unit) : r.norm;
+    // norm: 成績の起点=1 の相対値（前方補完）、agg: 合算用の値
+    r.norm = dates.map(d => d < r.perfBase ? null : valueAt(r.s, d) / r.pp);
+    r.agg = byShares ? r.norm.map(x => x == null || !r.shares ? null : x * r.pp * r.shares * r.unit) : r.norm;
   });
   const index = [100];
   for (let t = 1; t < dates.length; t++) {
@@ -626,7 +648,7 @@ function computePortfolio() {
     for (const r of okRows) { const a = r.agg[t - 1], b = r.agg[t]; if (a != null && b != null) { num += b; den += a; } }
     index.push(den > 0 ? index[t - 1] * num / den : index[t - 1]);
   }
-  return { rows, dates, index, okRows, byShares };
+  return { rows, dates, index, okRows, byShares, pstart };
 }
 
 /* ---------- render: portfolio ---------- */
@@ -634,6 +656,10 @@ let lastP = null;
 function renderPortfolio() {
   setSeg("pf-freq", prefs.pfreq);
   setSeg("pf-base", prefs.pfBase || "");
+  $("pf-start").value = PF.start_date || "";
+  $("pf-start-clear").style.display = PF.start_date ? "" : "none";
+  $("pf-start-hint").textContent = overrideBase() ? "表示用の基準日を選んでいる間は使いません"
+    : PF.start_date ? "この日からの成績を表示（それ以前に取得した銘柄も、この日の終値から）" : "未設定：最初の基準日から表示";
   const ob = overrideBase();
   $("pf-base-date").style.display = prefs.pfBase === "DATE" ? "" : "none";
   if (prefs.pfBase === "DATE") $("pf-base-date").value = prefs.pfBaseDate || "";
@@ -653,7 +679,7 @@ function renderPortfolio() {
   let wRet = null;
   if (n) { const wk = weekKey(dates[n - 1]); let pi = -1; for (let i = n - 1; i >= 0; i--) if (dates[i] < wk) { pi = i; break; } wRet = index[n - 1] / (pi >= 0 ? index[pi] : 100) - 1; }
   const kpi = (lb, v, sub, c) => kp.append(el("div", { class: "kpi" }, el("div", { class: "lb", text: lb }), el("div", { class: "v " + (c || ""), text: v }), el("div", { class: "s", text: sub })));
-  kpi("基準日来", fmtP(since), n ? `${dates[0]} → ${dates[n - 1]}` : "データなし", cls(since));
+  kpi(P.pstart ? "運用開始日来" : "基準日来", fmtP(since), n ? `${dates[0]} → ${dates[n - 1]}` : "データなし", cls(since));
   kpi("直近 日次", fmtP(dRet), n > 1 ? `${dates[n - 2]} 比` : "—", cls(dRet));
   kpi("今週（前週末比）", fmtP(wRet), n ? `週初 ${weekKey(dates[n - 1])}` : "—", cls(wRet));
   const held = okRows.filter(r => r.shares > 0 && r.mv != null);
@@ -662,7 +688,9 @@ function renderPortfolio() {
     const withCost = held.filter(r => r.cost != null);
     const cost = withCost.reduce((s, r) => s + r.cost, 0), pl = withCost.reduce((s, r) => s + r.pl, 0);
     const plr = cost ? pl / cost : null;
-    kpi("損益（円・基準日来）", (pl > 0 ? "+" : pl < 0 ? "−" : "±") + "¥" + fmtN(Math.abs(pl), 0), `損益率 ${fmtP(plr)}`, cls(pl));
+    const plS = P.pstart ? withCost.reduce((s, r) => s + (r.plStart || 0), 0) : null;
+    kpi(P.pstart ? "損益（円・取得来）" : "損益（円・基準日来）", (pl > 0 ? "+" : pl < 0 ? "−" : "±") + "¥" + fmtN(Math.abs(pl), 0),
+      `損益率 ${fmtP(plr)}` + (plS != null ? ` · 開始日来 ${fmtA(plS, 0)}` : ""), cls(pl));
     kpi("基準額 → 評価額", "¥" + fmtN(tot, 0), `基準額 ¥${fmtN(cost, 0)}`, "");
   } else {
     const best = okRows.slice().sort((a, b) => b.since - a.since);
@@ -689,9 +717,9 @@ function renderPortfolio() {
 
   const unconv = rows.filter(r => r.s && r.s.unconvertible).map(r => r.h.symbol);
   const method = P.byShares
-    ? "株数加重：保有株数で各銘柄の基準日から保有したものとして計算（株数0の銘柄は含めない）。"
+    ? (P.pstart ? "株数加重：保有株数で、各銘柄の基準日（運用開始日より前なら開始日）から保有したものとして計算（株数0の銘柄は含めない）。" : "株数加重：保有株数で各銘柄の基準日から保有したものとして計算（株数0の銘柄は含めない）。")
     : (prefs.weight === "shares" ? "保有株数が未入力のため等金額で計算。" : "") + "等金額：各銘柄をそれぞれの基準日の終値で同じ金額だけ組み入れたものとして計算。";
-  $("pf-note").textContent = (ob ? `基準日を一時的に ${ob} に揃えて表示中（保存されている各銘柄の基準日は変わりません。それより後に買った銘柄も、この日から持っていたものとして計算）。` : "") + "指数＝100：最初の基準日。" + method + "配当は含まない。" +
+  $("pf-note").textContent = (P.pstart ? `運用開始日 ${P.pstart}：これより前に取得した銘柄（基準日が前の銘柄）は、開始日の終値で組み入れたものとして指数・比較線を計算。損益（取得来）は各銘柄の基準日から。` : "") + (ob ? `基準日を一時的に ${ob} に揃えて表示中（保存されている各銘柄の基準日は変わりません。それより後に買った銘柄も、この日から持っていたものとして計算）。` : "") + (P.pstart ? "指数＝100：運用開始日。" : "指数＝100：最初の基準日。") + method + "配当は含まない。" +
     (prefs.jpy ? "円換算：各日の終値×その日以前で直近の為替終値。" : (P.byShares ? "現地通貨建て（外貨銘柄は最新レートで固定換算して合算）。" : "現地通貨建て。")) +
     (unconv.length ? ` 円換算できない通貨: ${unconv.join(", ")}` : "") +
     " 損益＝評価額（直近の株価×最新の為替）− 基準額（基準日の終値×基準日の為替）。配当・手数料・税は含まない。";
@@ -803,7 +831,7 @@ function rrCompute(P) {
   const freq = prefs.rrFreq, A = freq === "W" ? 52 : 252;
   const lastD = assets.reduce((m, r) => r.lastD > m ? r.lastD : m, assets[0].lastD);
   let from;
-  if (prefs.rrLook === "BASE") from = assets.reduce((m, r) => r.effBase < m ? r.effBase : m, assets[0].effBase);
+  if (prefs.rrLook === "BASE") from = assets.reduce((m, r) => r.perfBase < m ? r.perfBase : m, assets[0].perfBase);
   else { const mo = { "6M": 6, "1Y": 12, "2Y": 24 }[prefs.rrLook] || 12; const d = parseD(lastD); d.setUTCMonth(d.getUTCMonth() - mo); from = isoD(d); }
   const firstAvail = assets.reduce((m, r) => r.s.dates[0] > m ? r.s.dates[0] : m, "0000-00-00");
   const start = from > firstAvail ? from : firstAvail;
@@ -965,7 +993,7 @@ function renderRiskReturn() {
 
 /* ---------- config export ---------- */
 function exportJSON() {
-  return JSON.stringify({ portfolios: PFS.portfolios.map(p => ({ id: p.id, name: p.name, default_base_date: p.default_base_date,
+  return JSON.stringify({ portfolios: PFS.portfolios.map(p => ({ id: p.id, name: p.name, ...(p.start_date ? { start_date: p.start_date } : {}), default_base_date: p.default_base_date,
     holdings: p.holdings.map(h => ({ symbol: h.symbol, name: h.name || h.symbol, shares: sharesOf(h), base_date: h.base_date || p.default_base_date })) })) }, null, 2) + "\n";
 }
 function syncConfigView() {
@@ -985,7 +1013,8 @@ function renderTabs() {
   add.addEventListener("click", () => {
     const name = (prompt("新しいポートフォリオの名前", `ポートフォリオ${PFS.portfolios.length + 1}`) || "").trim(); if (!name) return;
     let n = PFS.portfolios.length + 1, id; do { id = "pf" + n++; } while (PFS.portfolios.some(p => p.id === id));
-    PFS.portfolios.push({ id, name, default_base_date: PF.default_base_date || todayISO(), holdings: [] });
+    const st = latestDataDate();
+    PFS.portfolios.push({ id, name, start_date: st, default_base_date: st, holdings: [] });
     selectPortfolio(id); savePortfolio(); $("add-date").value = PF.default_base_date; renderPortfolio(); syncConfigView();
     toast(`「${name}」を追加しました。下のフォームから銘柄を追加してください`);
   });
@@ -1057,13 +1086,18 @@ function bindControls() {
     e.preventDefault();
     const sym = normSymbol($("add-sym").value); if (!sym) return;
     if (PF.holdings.some(h => h.symbol === sym)) { toast(`${sym} は登録済みです`); return; }
-    const nm = $("add-name").value.trim() || (DATA.series[sym] && DATA.series[sym].name) || sym;
+    // 他のポートフォリオに同じ銘柄があれば、その基準日（取得日）と表示名を引き継ぐ
+    const prev = $("add-inherit").checked ? PFS.portfolios.filter(p => p !== PF).map(p => ({ p, h: p.holdings.find(x => x.symbol === sym) })).find(x => x.h) : null;
+    const nm = $("add-name").value.trim() || (prev && prev.h.name) || (DATA.series[sym] && DATA.series[sym].name) || sym;
     const shv = +$("add-shares").value;
-    PF.holdings.push({ symbol: sym, name: nm, shares: isFinite(shv) && shv > 0 ? shv : 0, base_date: $("add-date").value || PF.default_base_date });
+    const bd = prev ? (prev.h.base_date || prev.p.default_base_date) : ($("add-date").value || PF.default_base_date);
+    PF.holdings.push({ symbol: sym, name: nm, shares: isFinite(shv) && shv > 0 ? shv : 0, base_date: bd });
     savePortfolio(); renderPortfolio(); syncConfigView();
     $("add-sym").value = ""; $("add-name").value = ""; $("add-shares").value = "";
-    toast(DATA.series[sym] ? `${sym} を追加しました` : `${sym} を追加（価格は未取得）`);
+    toast(prev ? `${sym} を追加（「${prev.p.name}」の基準日 ${bd} を引き継ぎ）` : DATA.series[sym] ? `${sym} を追加しました` : `${sym} を追加（価格は未取得）`);
   });
+  $("pf-start").addEventListener("change", e => { const v = e.target.value; if (v) PF.start_date = v; else delete PF.start_date; savePortfolio(); renderPortfolio(); });
+  $("pf-start-clear").addEventListener("click", () => { delete PF.start_date; savePortfolio(); renderPortfolio(); });
   $("btn-export").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(exportJSON()); toast("portfolio.json の内容をコピーしました"); }
     catch { prompt("コピーしてください", exportJSON()); }
