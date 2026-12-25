@@ -22,6 +22,7 @@ JST = timezone(timedelta(hours=9))
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "config" / "portfolio.json"
 MARKETS_CONFIG = ROOT / "config" / "markets.json"
+MANUAL_CONFIG = ROOT / "config" / "manual_prices.json"   # Yahoo で取れない銘柄の手入力株価
 OUT = ROOT / "data" / "market.json"
 
 # 市場サマリーに表示する指標の既定値（config/markets.json がないときに使う。順番 = 表示順）
@@ -113,6 +114,28 @@ def all_holdings(config):
     for pf in pfs:
         for h in pf.get("holdings", []) or []:
             yield h, pf.get("default_base_date")
+
+
+def load_manual() -> dict:
+    """{symbol: {"name", "currency", "closes": {date: close}}}（不正な行は捨てる）"""
+    cfg = load_json(MANUAL_CONFIG, {})
+    out = {}
+    for sym, v in ((cfg or {}).get("prices") or {}).items():
+        sym = (sym or "").strip()
+        if not sym or not isinstance(v, dict):
+            continue
+        closes = {}
+        for d, c in (v.get("closes") or {}).items():
+            try:
+                date.fromisoformat(d)
+                c = float(c)
+            except (TypeError, ValueError):
+                print(f"  manual {sym}: skip invalid {d}={c}", file=sys.stderr)
+                continue
+            if math.isfinite(c) and c > 0:
+                closes[d] = c
+        out[sym] = {"name": v.get("name"), "currency": v.get("currency"), "closes": closes}
+    return out
 
 
 def guess_currency(symbol: str) -> str:
@@ -245,9 +268,12 @@ def main() -> int:
         if sym not in seen:
             seen.add(sym)
             targets.append({**(defaults.get(sym) or describe_market({"symbol": sym})), "role": "aux"})
+    manual = load_manual()
+    holding_names = {}
     for h, _ in all_holdings(config):
         s = (h.get("symbol") or "").strip()
-        if not s or s in seen:
+        holding_names.setdefault(s, h.get("name") or s)
+        if not s or s in seen or s in manual:      # 手入力の銘柄は Yahoo に問い合わせない
             continue
         seen.add(s)
         targets.append({"symbol": s, "name": h.get("name") or s, "kind": "equity", "role": "holding"})
@@ -299,6 +325,16 @@ def main() -> int:
             print(f"  !! {e}", file=sys.stderr)
             if fsym in previous:
                 series[fsym] = {**previous[fsym], "stale": True}
+
+    # 手入力の株価から系列を作る（日付順）
+    for sym, v in manual.items():
+        if not v["closes"]:
+            continue
+        ds = sorted(v["closes"])
+        series[sym] = {"name": v["name"] or holding_names.get(sym) or sym, "kind": "equity",
+                       "currency": (v["currency"] or guess_currency(sym)).upper(),
+                       "dates": ds, "close": [v["closes"][d] for d in ds], "manual": True}
+        print(f"manual {sym}: {len(ds)} prices (last {ds[-1]})")
 
     if ok == 0:
         print("all fetches failed; data not updated", file=sys.stderr)

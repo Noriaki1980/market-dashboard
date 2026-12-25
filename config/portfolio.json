@@ -28,7 +28,34 @@
       "holdings": [
         { "symbol": "1770.T", "name": "藤田エンジニアリング", "shares": 100, "base_date": "2026-10-01" },
         { "symbol": "1814.T", "name": "大末建設", "shares": 100, "base_date": "2026-12-24" },
-        { "symbol": "1892.N", "name": "徳倉建設", "shares": 100, "base_date": "2026-12-24" }
+        { "symbol": "1892.N", "name": "徳倉建設", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "1960.T", "name": "サンテック", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "4119.T", "name": "日本ピグメントホールディングス", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "418A.N", "name": "ウリドキ", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "4220.T", "name": "リケンテクノス", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "4224.T", "name": "ロンシール工業", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "436A.T", "name": "サイバーソリューションズ", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "5018.T", "name": "MORESCO", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "5962.T", "name": "浅香工業", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "7087.T", "name": "ウイルテック", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "7119.T", "name": "ハルメクホールディングス", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "7134.T", "name": "アップガレージグループ", "shares": 100, "base_date": "2026-10-01" },
+        { "symbol": "7181.T", "name": "かんぽ生命保険", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "7191.T", "name": "イントラスト", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "7296.T", "name": "エフ・シー・シー", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "7357.T", "name": "ジオコード", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "7419.T", "name": "ノジマ", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "7438.T", "name": "コンドーテック", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "7513.T", "name": "コジマ", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "7552.T", "name": "ハピネット", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "8037.T", "name": "カメイ", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "8057.T", "name": "内田洋行", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "8085.T", "name": "ナラサキ産業", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "8131.T", "name": "ミツウロコグループホールディングス", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "8157.T", "name": "都築電気", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "8255.T", "name": "アクシアル リテイリング", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "8267.T", "name": "イオン", "shares": 100, "base_date": "2026-12-24" },
+        { "symbol": "9702.T", "name": "アイ・エス・ビー", "shares": 100, "base_date": "2026-10-01" }
       ]
     }
   ]

@@ -249,6 +249,7 @@ footer{font-size:12px;color:var(--muted);line-height:1.7;border-top:1px solid va
       <button class="btn" id="btn-export" type="button">設定JSONをコピー</button>
       <button class="btn" id="btn-download" type="button">portfolio.json を保存</button>
       <a class="btn" id="btn-edit" target="_blank" rel="noopener" style="text-decoration:none;display:none">GitHubで編集</a>
+      <button class="btn" id="btn-manual-export" type="button" style="display:none">手入力株価をコピー</button>
       <button class="btn" id="btn-rename" type="button">名前を変更</button>
       <button class="btn" id="btn-delpf" type="button">このポートフォリオを削除</button>
       <button class="btn" id="btn-reset" type="button">リポジトリの設定に戻す</button>
@@ -329,7 +330,9 @@ const isoD = d => d.toISOString().slice(0, 10);
 // 直近値の時点（日本時間）。5分足が取れなかった系列は null（日付だけ表示）
 const asofInfo = (sym, d) => { const s = DATA && DATA.series[sym]; const it = s && s.intraday; return it && it.date === d && it.asof ? it : null; };
 const isLive = (sym, d) => { const it = asofInfo(sym, d); return !!(it && it.live); };
+const isManual = sym => !!(DATA && DATA.series[sym] && DATA.series[sym].manual);
 const dateLabel = (sym, d, short) => {
+  if (isManual(sym)) return `${short ? d.slice(5).replace("-", "/") : d}（手入力）`;
   const it = asofInfo(sym, d);
   if (!it) return short ? d.slice(5).replace("-", "/") : d;
   const day = it.asof.slice(0, 10), hm = it.asof.slice(11, 16);
@@ -758,8 +761,11 @@ function renderHoldingsTable(rows) {
     const del = el("button", { class: "btn small", type: "button", text: "削除", "aria-label": `${r.h.symbol} を削除` });
     del.addEventListener("click", () => { PF.holdings.splice(r.i, 1); savePortfolio(); renderPortfolio(); syncConfigView(); toast(`${r.h.symbol} を削除しました`); });
     if (!r.ok) {
+      const mb = el("button", { class: "btn small", type: "button", text: "株価を手入力" });
+      mb.addEventListener("click", () => inputManualPrice(r.h.symbol, r.h.name || r.h.symbol));
       tb.append(el("tr", {}, nameCell,
-        el("td", { colspan: "4", style: "text-align:left;color:var(--muted);font-size:12px", text: "価格データ未取得 — config/portfolio.json に追加して push" }),
+        el("td", { colspan: "4", style: "text-align:left;color:var(--muted);font-size:12px;white-space:normal" },
+          "価格データ未取得（新しく追加した銘柄は push 後の取得で表示。Yahoo で扱いのない銘柄は手入力）　", mb),
         el("td", {}, shIn), el("td", {}), el("td", {}), el("td", {}), el("td", {}), el("td", {}), el("td", {}, dateIn), el("td", {}, del)));
       return;
     }
@@ -769,7 +775,8 @@ function renderHoldingsTable(rows) {
       el("td", { class: "num " + cls(r.since), style: "font-weight:600", text: fmtP(r.since) }),
       el("td", { class: "num " + cls(r.d), text: fmtP(r.d) }),
       el("td", { class: "num " + cls(r.w), text: fmtP(r.w) }),
-      el("td", { class: "num" }, fmtN(r.last, dg), el("span", { class: "sub" + (isLive(r.h.symbol, r.lastD) ? " live" : ""), text: dateLabel(r.h.symbol, r.lastD) })),
+      el("td", { class: "num" }, fmtN(r.last, dg), el("span", { class: "sub" + (isLive(r.h.symbol, r.lastD) ? " live" : ""), text: dateLabel(r.h.symbol, r.lastD) }),
+        isManual(r.h.symbol) ? (() => { const b = el("button", { class: "btn small", type: "button", text: "＋株価を入力", style: "margin-top:4px" }); b.addEventListener("click", () => inputManualPrice(r.h.symbol, r.h.name || r.h.symbol)); return b; })() : null),
       el("td", {}, shIn),
       el("td", { class: "num" }, r.shares && r.cost != null ? fmtN(r.cost, 0) : "—", r.shares && r.cost != null && r.origCur !== "JPY" ? el("span", { class: "sub", text: `@${fmtN(valueAt(DATA.series[fxSym(r.origCur)], r.effBase), 2)}` }) : null),
       el("td", { class: "num" }, r.shares && r.mv != null ? fmtN(r.mv, 0) : "—", r.shares && r.mv != null && r.origCur !== "JPY" ? el("span", { class: "sub", text: `@${fmtN(fxLatest(r.origCur), 2)}` }) : null),
@@ -826,7 +833,7 @@ function sampleReturns(series, dates) {
   return out;
 }
 function rrCompute(P) {
-  const assets = P.okRows || [];
+  const assets = (P.okRows || []).filter(r => !isManual(r.h.symbol));   // 手入力（まばらな株価）は推計から外す
   if (assets.length < 2) return { err: "効率的フロンティアには価格データのある銘柄が2つ以上必要です。" };
   const freq = prefs.rrFreq, A = freq === "W" ? 52 : 252;
   const lastD = assets.reduce((m, r) => r.lastD > m ? r.lastD : m, assets[0].lastD);
@@ -951,7 +958,8 @@ function renderRiskReturn() {
   else rrChart = new Chart($("rr-canvas"), { type: "scatter", data, options: opts, plugins: [pointLabels] });
 
   const curs = new Set(X.assets.map(r => r.origCur));
-  $("rr-note").textContent = `推計期間 ${X.start} 〜 ${X.end}・${X.T}期間（${X.freq === "W" ? "週次" : "日次"}）・${prefs.jpy ? "円建て（為替変動を含む）" : "現地通貨建て"}・空売りなし（各ウェイト0〜100%）。` +
+  const manualOut = (lastP.okRows || []).filter(r => isManual(r.h.symbol)).map(r => r.h.name || r.h.symbol);
+  $("rr-note").textContent = (manualOut.length ? `手入力の銘柄（${manualOut.join("、")}）は推計から除外。` : "") + `推計期間 ${X.start} 〜 ${X.end}・${X.T}期間（${X.freq === "W" ? "週次" : "日次"}）・${prefs.jpy ? "円建て（為替変動を含む）" : "現地通貨建て"}・空売りなし（各ウェイト0〜100%）。` +
     (!prefs.jpy && curs.size > 1 ? " 通貨が混在しています。円換算をONにすると為替変動を含めた円ベースで比較できます。" : "") +
     (X.freq === "D" && curs.size > 1 ? " 日米は取引時間がずれるため、相関の推計は週次の方が安定します。" : "");
 
@@ -997,7 +1005,8 @@ function exportJSON() {
     holdings: p.holdings.map(h => ({ symbol: h.symbol, name: h.name || h.symbol, shares: sharesOf(h), base_date: h.base_date || p.default_base_date })) })) }, null, 2) + "\n";
 }
 function syncConfigView() {
-  $("btn-reset").style.display = isLocalEdited() ? "" : "none";
+  $("btn-reset").style.display = isLocalEdited() || Object.keys(manualLocal()).length ? "" : "none";
+  $("btn-manual-export").style.display = Object.keys(manualMerged()).length ? "" : "none";
   $("btn-delpf").style.display = PFS.portfolios.length > 1 ? "" : "none";
   renderTabs();
 }
@@ -1106,6 +1115,10 @@ function bindControls() {
     const a = el("a", { href: URL.createObjectURL(new Blob([exportJSON()], { type: "application/json" })), download: "portfolio.json" });
     document.body.append(a); a.click(); a.remove();
   });
+  $("btn-manual-export").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(manualJSON()); toast("manual_prices.json の内容をコピーしました"); }
+    catch { prompt("コピーしてください", manualJSON()); }
+  });
   $("btn-rename").addEventListener("click", () => {
     const name = (prompt("ポートフォリオの名前", PF.name) || "").trim(); if (!name || name === PF.name) return;
     PF.name = name; savePortfolio(); syncConfigView();
@@ -1117,9 +1130,49 @@ function bindControls() {
     selectPortfolio(PFS.portfolios[0].id); savePortfolio(); $("add-date").value = PF.default_base_date; renderPortfolio(); syncConfigView(); toast(`「${name}」を削除しました`);
   });
   $("btn-reset").addEventListener("click", () => {
-    if (!confirm("このブラウザでの変更（全ポートフォリオ）を破棄して、リポジトリの config/portfolio.json に戻しますか？")) return;
-    store.del(LS_PF); store.del(LS_PF_OLD); loadPortfolio(); renderPortfolio(); syncConfigView(); toast("リポジトリの設定に戻しました");
+    if (!confirm("このブラウザでの変更（全ポートフォリオと手入力の株価）を破棄して、リポジトリの設定に戻しますか？\n（手入力の株価を残したい場合は、先に「手入力株価をコピー」して manual_prices.json に反映してください）")) return;
+    store.del(LS_PF); store.del(LS_PF_OLD); store.del(LS_MANUAL); loadPortfolio(); renderPortfolio(); syncConfigView(); toast("リポジトリの設定に戻しました");
   });
+}
+
+/* ---------- manual prices（Yahoo で取れない銘柄の手入力株価） ---------- */
+const LS_MANUAL = "mdash.manual.v1";
+const MANUAL_URL = "config/manual_prices.json";
+let REPO_MANUAL = {};            // config/manual_prices.json の prices
+const jpCurrency = sym => /\.(T|N|F|S)$/.test(sym) ? "JPY" : (DATA.series[sym] && DATA.series[sym].currency) || "JPY";
+function manualLocal() { const v = store.get(LS_MANUAL); return v && typeof v === "object" ? v : {}; }
+function applyManual(sym, name, closes) {
+  let s = DATA.series[sym];
+  if (s && !s.manual && s.dates.length) return false;          // Yahoo で取れている銘柄は上書きしない
+  const valid = Object.entries(closes || {}).filter(([d, c]) => /^\d{4}-\d{2}-\d{2}$/.test(d) && isFinite(+c) && +c > 0);
+  if (!s && !valid.length) return false;
+  if (!s) s = DATA.series[sym] = { name: name || sym, kind: "equity", currency: jpCurrency(sym), dates: [], close: [], manual: true };
+  const map = {}; s.dates.forEach((d, i) => { map[d] = s.close[i]; });
+  for (const [d, c] of valid) map[d] = +c;
+  const ds = Object.keys(map).sort(); s.dates = ds; s.close = ds.map(d => map[d]); s.manual = true;
+  return true;
+}
+function applyManualLocal() { for (const [sym, v] of Object.entries(manualLocal())) applyManual(sym, v.name, v.closes); }
+function manualMerged() {
+  const out = {};
+  const add = (sym, v) => { const o = out[sym] || (out[sym] = { name: v.name || sym, closes: {} }); if (v.name) o.name = v.name; Object.assign(o.closes, v.closes || {}); };
+  for (const [sym, v] of Object.entries(REPO_MANUAL)) add(sym, v);
+  for (const [sym, v] of Object.entries(manualLocal())) add(sym, v);
+  for (const o of Object.values(out)) o.closes = Object.fromEntries(Object.entries(o.closes).sort());
+  return out;
+}
+function manualJSON() { return JSON.stringify({ prices: manualMerged() }, null, 2) + "\n"; }
+function inputManualPrice(sym, name) {
+  const s = DATA.series[sym];
+  const d = (prompt(`${name}（${sym}）の株価を入力します。\n日付（YYYY-MM-DD）`, todayISO()) || "").trim(); if (!d) return;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || isNaN(parseD(d))) { toast("日付は 2026-12-24 の形で入力してください"); return; }
+  const lastC = s && s.close.length ? String(s.close[s.close.length - 1]) : "";
+  const raw = prompt(`${name} の ${d} の終値（円）`, lastC); if (raw === null) return;
+  const c = parseFloat(raw.replace(/[,，円\s]/g, "")); if (!isFinite(c) || c <= 0) { toast("株価は正の数で入力してください"); return; }
+  const L = manualLocal(); const o = L[sym] || (L[sym] = { name, closes: {} }); o.name = name; o.closes[d] = c; store.set(LS_MANUAL, L);
+  applyManual(sym, name, { [d]: c });
+  renderPortfolio(); syncConfigView();
+  toast(`${name} ${d} ${fmtN(c, 1)} を保存（他の端末にも反映するには「手入力株価をコピー」→ config/manual_prices.json）`);
 }
 
 /* ---------- live quotes（中継サーバー経由で、開いた時点の最新値を取得） ---------- */
@@ -1143,11 +1196,20 @@ function applyQuote(sym, q) {
 async function fetchLive() {
   if (!LIVE.url || LIVE.busy) return;
   LIVE.busy = true; setLiveStatus("最新値を取得中…", "busy");
-  const syms = Object.keys(DATA.series);
+  const syms = Object.keys(DATA.series).filter(k => !DATA.series[k].manual);
   try {
-    const r = await fetch(LIVE.url.replace(/\/+$/, "") + "/quotes?symbols=" + encodeURIComponent(syms.join(",")), { cache: "no-store" });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+    // Cloudflare 無料枠は1回の呼び出しで外部への通信が50件までなので、20銘柄ずつに分けて問い合わせる
+    const chunks = []; for (let i = 0; i < syms.length; i += 20) chunks.push(syms.slice(i, i + 20));
+    const res = await Promise.all(chunks.map(async c => {
+      try {
+        const r = await fetch(LIVE.url.replace(/\/+$/, "") + "/quotes?symbols=" + encodeURIComponent(c.join(",")), { cache: "no-store" });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) return { quotes: {}, errors: Object.fromEntries(c.map(x => [x, j.error || "HTTP " + r.status])), failed: true };
+        return j;
+      } catch (e) { return { quotes: {}, errors: Object.fromEntries(c.map(x => [x, String(e.message || e)])), failed: true }; }
+    }));
+    if (res.every(x => x.failed)) throw new Error(Object.values(res[0].errors)[0] || "failed");
+    const j = { quotes: Object.assign({}, ...res.map(x => x.quotes || {})), errors: Object.assign({}, ...res.map(x => x.errors || {})) };
     let n = 0; for (const [sym, q] of Object.entries(j.quotes || {})) if (applyQuote(sym, q)) n++;
     LIVE.last = Date.now();
     const t = new Date().toLocaleTimeString("ja-JP", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit" });
@@ -1181,6 +1243,9 @@ async function boot() {
     return;
   }
   try { CONFIG = normalizeConfig(await getJSON(CONFIG_URL)); } catch { CONFIG = normalizeConfig(null); }
+  try { const m = await getJSON(MANUAL_URL); REPO_MANUAL = (m && m.prices) || {}; } catch { REPO_MANUAL = {}; }
+  for (const [sym, v] of Object.entries(REPO_MANUAL)) if (!DATA.series[sym]) applyManual(sym, v.name, v.closes);   // Actions 未実行でも反映
+  applyManualLocal();
   loadPortfolio();
   if (!DATA.series[prefs.sel]) prefs.sel = DATA.markets[0];
   const gen = new Date(DATA.generated_at);
